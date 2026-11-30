@@ -441,10 +441,29 @@ fn event_log_records_economy_events() {
 	let harvest: Vec<_> = events.iter().filter(|e| e.event == 5).collect();
 	assert_eq!(harvest.len(), 1, "应记录 1 条 EVENT_HARVEST");
 	assert_eq!(harvest[0].data["amount"], 2);
+	assert_eq!(harvest[0].data["targetId"], World::id_string(source_id));
+	assert!(harvest[0].data.get("sourceId").is_none(), "不输出非标准 sourceId 字段");
 
 	let empty = IntentList { entries: vec![] };
 	tick::run_tick(&mut world, &mut movement, &empty);
 	assert!(world.rooms["W5N8"].events.is_empty(), "事件日志每 tick 清空");
+}
+
+/// 源只剩一能量时，事件目标保持一致且数量等于实际结算。
+#[test]
+fn harvest_event_reports_depleted_source_amount() {
+	let (mut world, mut movement) = setup(TWO_ROOMS);
+	let source_id = first_source(&world);
+	world.rooms.get_mut("W5N8").unwrap().objects.get_mut(&source_id).unwrap()
+		.store.insert("energy".into(), 1);
+	let creep = add_creep(&mut world, "H", 19, 22, &["work", "work", "carry", "move"]);
+	let json = format!(r#"[{{"o":"{creep:024x}","n":"harvest","d":{{"id":"{source_id:024x}"}}}}]"#);
+	tick::run_tick(&mut world, &mut movement, &IntentList::parse(&json));
+	let events = &world.rooms["W5N8"].events;
+	let event = events.iter().find(|event| event.event == 5).unwrap();
+	assert_eq!(event.data["targetId"], World::id_string(source_id));
+	assert_eq!(event.data["amount"], 1);
+	assert_eq!(world.energy_harvested, 1);
 }
 
 /// issue#1 §1.2: 单位死亡时携带资源先入同格容器, 剩余才进墓碑
@@ -1476,7 +1495,8 @@ fn mineral_harvest_with_extractor_cooldown() {
 	}
 	assert_eq!(harvested_at, vec![6, 12], "冷却 5 → 4 → … → 0, 每 6 tick 采一次");
 	// 事件: 官方 EVENT_HARVEST 的 amount 为 harvestAmount
-	assert!(world.rooms["W5N8"].events.iter().any(|e| e.event == 5 && e.data["amount"] == 5));
+	assert!(world.rooms["W5N8"].events.iter().any(|e| e.event == 5 && e.data["amount"] == 5 &&
+		e.data["targetId"] == World::id_string(mineral) && e.data.get("sourceId").is_none()));
 }
 
 /// 没有 extractor / extractor 被 RCL 停用 → 采矿无效; 超容量的矿物原地掉落

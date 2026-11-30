@@ -376,7 +376,7 @@ fn apply_object_intents(world: &mut World, id: u64, intents: &[(String, Value)],
                         room.push_event(
                             EVENT_HARVEST,
                             id,
-                            json!({ "amount": amount, "sourceId": World::id_string(target_id) }),
+                            json!({ "amount": amount, "targetId": World::id_string(target_id) }),
                         );
                         world.energy_harvested += amount as u64;
                         // 超容量掉落

@@ -42,6 +42,56 @@ fn run_once(bundle: &str, world: &mut screeps_sim::engine::world::World) -> (Vec
 	(result.intents.entries, result.console)
 }
 
+/// 能量与矿物采集事件在解析和原始JSON接口中使用同一目标字段。
+#[test]
+fn harvest_event_contract_via_js() {
+	in_tokio(|| {
+		let scenario = Scenario::from_json(r#"{
+			"name":"harvest-events", "seed":1,
+			"rooms":[{"name":"W5N8", "terrain":{"kind":"flat"},
+				"sources":{"positions":[[18,22]]},
+				"mineral":{"pos":[40,40],"type":"H","amount":1000},
+				"controller":{"level":8,"pos":[28,27]},
+				"structures":[{"type":"extractor","pos":[40,40]}],
+				"creeps":[
+					{"name":"Energy","body":["work","carry","move"],"pos":[19,22]},
+					{"name":"Mineral","body":["work","carry","move"],"pos":[41,40]}
+				]}]
+		}"#).unwrap();
+		let mut world = build_world(&scenario).unwrap();
+		let room = &world.rooms["W5N8"];
+		let find = |kind: &str| room.objects.values().find(|object| object.obj_type == kind).unwrap().id;
+		let source = find("source");
+		let mineral = find("mineral");
+		let actor = |name: &str| room.objects.values().find(|object| object.name.as_deref() == Some(name)).unwrap().id;
+		let energy_actor = actor("Energy");
+		let mineral_actor = actor("Mineral");
+		let json = format!(r#"[
+			{{"o":"{energy_actor:024x}","n":"harvest","d":{{"id":"{source:024x}"}}}},
+			{{"o":"{mineral_actor:024x}","n":"harvest","d":{{"id":"{mineral:024x}"}}}}
+		]"#);
+		tick::run_tick(&mut world, &mut Movement::default(), &IntentList::parse(&json));
+		let (_, console) = run_once(r#"
+			exports.loop = function () {
+				const room = Game.rooms.W5N8;
+				const raw = room.getEventLog(true);
+				console.log(JSON.stringify({ parsed: room.getEventLog(), rawType: typeof raw, decoded: JSON.parse(raw) }));
+			};
+		"#, &mut world);
+		let info: serde_json::Value = serde_json::from_str(console.first().expect("事件输出")).unwrap();
+		assert_eq!(info["rawType"], "string");
+		assert_eq!(info["parsed"], info["decoded"]);
+		let events = info["parsed"].as_array().unwrap();
+		for (id, target, amount) in [(energy_actor, source, 2), (mineral_actor, mineral, 1)] {
+			let event = events.iter().find(|event| event["event"] == 5 &&
+				event["objectId"] == screeps_sim::engine::world::World::id_string(id)).unwrap();
+			assert_eq!(event["data"]["targetId"], screeps_sim::engine::world::World::id_string(target));
+			assert_eq!(event["data"]["amount"], amount);
+			assert!(event["data"].get("sourceId").is_none());
+		}
+	});
+}
+
 /// PathFinder 跨房寻路: W5N8 (25,25) → W5N7 (25,25) 路径应跨过出口并到达目标房
 #[test]
 fn pathfinder_cross_room() {
